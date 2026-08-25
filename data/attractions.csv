@@ -1,0 +1,11 @@
+attraction_id,name,location,type,capacity,opening_date
+ATTR001,Efteling,Kaatsheuvel,theme_park,35000,1952-05-31
+ATTR002,Van Gogh Museum,Amsterdam,museum,6000,1973-06-02
+ATTR003,Kinderdijk,Kinderdijk,historic_site,4000,1997-01-01
+ATTR004,Keukenhof,Lisse,nature_outdoor,30000,1949-03-15
+ATTR005,Rijksmuseum,Amsterdam,museum,10000,1885-07-13
+ATTR006,Rembrandt House Museum,Amsterdam,museum,800,1911-06-10
+ATTR007,Walibi Holland,Biddinghuizen,theme_park,25000,1971-05-21
+ATTR008,Zaanse Schans,Zaandam,historic_site,8000,1961-01-01
+ATTR009,Canal Tours Amsterdam,Amsterdam,nature_outdoor,5000,1950-01-01
+ATTR010,Natuurmonumenten Hoge Veluwe,Otterlo,nature_outdoor,12000,1935-04-26
