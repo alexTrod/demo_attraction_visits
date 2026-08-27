@@ -1,8 +1,10 @@
 # Databricks notebook source
+# /// script
+# [tool.databricks.environment]
+# environment_version = "5"
+# ///
 # MAGIC %md
-# MAGIC # 02 — Silver Transform
-# MAGIC
-# MAGIC Clean, standardize, dedupe. Output is typed Delta tables you can actually join on.
+# MAGIC # 02. Silver - Transform
 
 # COMMAND ----------
 
@@ -11,24 +13,33 @@
 
 # COMMAND ----------
 
+# MAGIC %sql
+# MAGIC USE CATALOG DEV;
+# MAGIC SELECT current_catalog()
+
+# COMMAND ----------
+
 from pyspark.sql import functions as F
 from pyspark.sql.window import Window
 
-catalog_db = "tourism_demo"
-spark.sql(f"USE {catalog_db}")
+schema = "tourism_demo"
+spark.sql(f"USE schema {catalog_db}")
 
-# Realistic visit length for these attractions (minutes)
+# COMMAND ----------
+
+
+# realistic visit length for these attractions (minutes)
 DURATION_MIN = 5
 DURATION_MAX = 600
 
-print(f"database={catalog_db}")
+print(f"schema={catalog_db}")
 
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## Attractions — light typing
+# MAGIC ## Attractions : light typing
 # MAGIC
-# MAGIC Reference table is already clean; enforce types and write silver.
+# MAGIC enforce types and write silver (reference table is already clean) 
 
 # COMMAND ----------
 
@@ -55,9 +66,9 @@ print(f"database={catalog_db}")
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## Visits — dedupe, dates, enums, outliers
+# MAGIC ## Visits :  dedupe, dates, enums, outliers
 # MAGIC
-# MAGIC Order of operations matters:
+# MAGIC Order of operations (it matters!):
 # MAGIC 1. Parse dates (both formats)
 # MAGIC 2. Normalize visitor_type
 # MAGIC 3. Cast numerics
@@ -67,7 +78,7 @@ print(f"database={catalog_db}")
 # COMMAND ----------
 
 # MAGIC %sql
-# MAGIC -- Mapping table for the typos / casing we saw in bronze
+# MAGIC -- mapping table for the typos / casing we saw in bronze
 # MAGIC CREATE OR REPLACE TEMP VIEW visitor_type_map AS
 # MAGIC SELECT * FROM VALUES
 # MAGIC   ('local', 'local'),
@@ -87,8 +98,8 @@ print(f"database={catalog_db}")
 # MAGIC   v.visit_id,
 # MAGIC   v.attraction_id,
 # MAGIC   COALESCE(
-# MAGIC     TO_DATE(v.visit_date, 'yyyy-MM-dd'),
-# MAGIC     TO_DATE(v.visit_date, 'dd/MM/yyyy')
+# MAGIC     TRY_TO_DATE(v.visit_date, 'yyyy-MM-dd'),
+# MAGIC     TRY_TO_DATE(v.visit_date, 'dd/MM/yyyy')
 # MAGIC   ) AS visit_date,
 # MAGIC   m.visitor_type,
 # MAGIC   CAST(v.duration_minutes AS INT) AS duration_minutes,
@@ -105,7 +116,7 @@ print(f"database={catalog_db}")
 # COMMAND ----------
 
 # MAGIC %sql
-# MAGIC -- Anything that didn't map?
+# MAGIC -- checking if anything didn't map?
 # MAGIC SELECT visitor_type, COUNT(*) AS cnt
 # MAGIC FROM (
 # MAGIC   SELECT LOWER(TRIM(visitor_type)) AS visitor_type FROM bronze_visits
@@ -115,8 +126,8 @@ print(f"database={catalog_db}")
 
 # COMMAND ----------
 
-# Deduplicate in PySpark so we can keep "latest" by source_row_id.
-# SQL QUALIFY works on DBR too; this version is explicit about the tie-break.
+# deduplicate in PySpark so we can keep "latest" by source_row_id.
+from pyspark.sql import functions as dbf
 
 w = Window.partitionBy("visit_id").orderBy(
     F.col("has_price").desc(),
@@ -131,7 +142,7 @@ visits_deduped = (
 )
 
 visits_clean = visits_deduped.filter(
-    F.col("visit_date").isNotNull()
+    dbf.try_to_date(F.col("visit_date")).isNotNull()
     & F.col("visitor_type").isNotNull()
     & F.col("duration_minutes").between(DURATION_MIN, DURATION_MAX)
 )
@@ -154,7 +165,7 @@ print(f"silver_visits rows: {spark.table('silver_visits').count()}")
 # MAGIC |---|---|---|
 # MAGIC | `ticket_price_eur` | keep nulls | free / comp entries are real |
 # MAGIC | `weather_condition` | keep nulls | unknown weather ≠ invent sunny |
-# MAGIC | `visitor_type` | drop if unmapped | can't aggregate on garbage enums |
+# MAGIC | `visitor_type` | drop if unmapped | can't aggregate on bad enums |
 # MAGIC | `duration_minutes` | drop outliers | sensor/entry errors, not real visits |
 
 # COMMAND ----------
@@ -182,7 +193,7 @@ print(f"silver_visits rows: {spark.table('silver_visits').count()}")
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## Reviews — types + light text cleanup
+# MAGIC ## Reviews : types + light text cleanup
 
 # COMMAND ----------
 
@@ -201,7 +212,7 @@ print(f"silver_visits rows: {spark.table('silver_visits').count()}")
 # COMMAND ----------
 
 # MAGIC %sql
-# MAGIC -- Reviews that landed after the visit (entry lag) — keep them, just flag
+# MAGIC -- review that landed after the visit (entry lag): keep them, just flag
 # MAGIC CREATE OR REPLACE TEMP VIEW reviews_with_lag AS
 # MAGIC SELECT
 # MAGIC   r.review_id,
@@ -260,13 +271,3 @@ print(f"silver_visits rows: {spark.table('silver_visits').count()}")
 for t in ["silver_attractions", "silver_visits", "silver_reviews"]:
     print(f"\n=== {t} ===")
     spark.table(t).printSchema()
-
-# COMMAND ----------
-
-# MAGIC %md
-# MAGIC ## Takeaways
-# MAGIC
-# MAGIC - Deduping needs an explicit tie-break (`has_price`, then `source_row_id`).
-# MAGIC - `TO_DATE` with two formats covers the ISO / EU mix without a UDF.
-# MAGIC - Nulls are a product decision, not a default `fillna(0)`.
-# MAGIC - Next: gold aggregations and KPIs.

@@ -1,8 +1,11 @@
 # Databricks notebook source
+# /// script
+# [tool.databricks.environment]
+# environment_version = "5"
+# ///
 # MAGIC %md
-# MAGIC # 04 — Quality Checks & Delta Features
+# MAGIC # 04. Quality Checks and Delta features
 # MAGIC
-# MAGIC Validate the pipeline, then use Delta time travel and `EXPLAIN` — the parts that usually sell the platform in a room full of DEs.
 
 # COMMAND ----------
 
@@ -11,18 +14,26 @@
 
 # COMMAND ----------
 
+# MAGIC %sql
+# MAGIC USE CATALOG DEV;
+# MAGIC SELECT current_catalog()
+
+# COMMAND ----------
+
 from delta.tables import DeltaTable
 from pyspark.sql import functions as F
 
-catalog_db = "tourism_demo"
-spark.sql(f"USE {catalog_db}")
+schema = "tourism_demo"
+spark.sql(f"USE SCHEMA {schema}")
 
 # COMMAND ----------
 
 # MAGIC %md
 # MAGIC ## Data quality assertions
 # MAGIC
-# MAGIC Fail loud on invariants. Soft warnings for freshness / distribution drift.
+# MAGIC Fail loud!! 
+# MAGIC
+# MAGIC and.. soft warnings for freshness / distribution drift
 
 # COMMAND ----------
 
@@ -110,13 +121,11 @@ spark.createDataFrame(checks).createOrReplaceTempView("dq_check_results")
 # MAGIC %md
 # MAGIC ## Delta time travel
 # MAGIC
-# MAGIC Overwrite silver with a deliberate bad filter, query the previous version, then restore.
-# MAGIC This is the transactional pitch — undo without restoring from backups.
+# MAGIC undo without restoring from backups
 
 # COMMAND ----------
 
 # MAGIC %sql
-# MAGIC -- Current version history for silver_visits
 # MAGIC DESCRIBE HISTORY silver_visits LIMIT 10;
 
 # COMMAND ----------
@@ -156,7 +165,7 @@ print(f"rows at VERSION AS OF {version_before}: {rows_prev}")
 
 # COMMAND ----------
 
-# Restore via DeltaTable API (Community Tier supports this)
+# Restore via DeltaTable API 
 print(f"Restoring silver_visits to version {version_before}")
 delta_tbl = DeltaTable.forName(spark, f"{catalog_db}.silver_visits")
 delta_tbl.restoreToVersion(version_before)
@@ -172,9 +181,7 @@ print(f"silver_visits after restore: {restored} (expected ~{pre_count})")
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## EXPLAIN — how Spark plans a gold query
-# MAGIC
-# MAGIC Useful in the room: show predicate pushdown / join strategy without going deep on the optimizer.
+# MAGIC ## EXPLAIN
 
 # COMMAND ----------
 
@@ -190,22 +197,6 @@ print(f"silver_visits after restore: {restored} (expected ~{pre_count})")
 # MAGIC WHERE a.attraction_type = 'theme_park'
 # MAGIC   AND m.month_num = 7
 # MAGIC ORDER BY a.total_revenue_eur DESC;
-
-# COMMAND ----------
-
-# MAGIC %md
-# MAGIC ### Cost / performance notes (short)
-# MAGIC
-# MAGIC - Gold tables are pre-aggregated so dashboards don't scan 75k+ fact rows per click.
-# MAGIC - For larger facts: partition silver by `visit_date` month, Z-ORDER by `attraction_id`.
-# MAGIC - `OPTIMIZE` + `VACUUM` after heavy overwrite cycles; skip Vacuum in this demo so time travel stays available.
-# MAGIC - Community Tier: same Delta APIs; cluster size is the main limiter, not feature gaps for this pipeline.
-
-# COMMAND ----------
-
-# MAGIC %sql
-# MAGIC -- Optional: OPTIMIZE a gold table (no-op-ish at this scale, but shows the command)
-# MAGIC OPTIMIZE gold_daily_visits ZORDER BY (attraction_id, visit_date);
 
 # COMMAND ----------
 
@@ -227,7 +218,7 @@ print(f"silver_visits after restore: {restored} (expected ~{pre_count})")
 # COMMAND ----------
 
 # MAGIC %sql
-# MAGIC -- Pipeline shape at a glance
+# MAGIC -- pipeline
 # MAGIC SELECT 'bronze_visits' AS stage, COUNT(*) AS rows FROM bronze_visits
 # MAGIC UNION ALL SELECT 'silver_visits', COUNT(*) FROM silver_visits
 # MAGIC UNION ALL SELECT 'gold_daily_visits', COUNT(*) FROM gold_daily_visits
@@ -241,17 +232,3 @@ print(f"silver_visits after restore: {restored} (expected ~{pre_count})")
 # MAGIC SELECT year_month, visit_count, revenue_eur, mom_visit_pct_change
 # MAGIC FROM gold_monthly_trends
 # MAGIC ORDER BY month_start;
-
-# COMMAND ----------
-
-# MAGIC %md
-# MAGIC ## Session wrap
-# MAGIC
-# MAGIC | Layer | What we did |
-# MAGIC |---|---|
-# MAGIC | Bronze | Landed raw CSVs, profiled messiness |
-# MAGIC | Silver | Deduped, typed, normalized enums, dropped outliers |
-# MAGIC | Gold | Daily facts, scorecard, MoM seasonality |
-# MAGIC | Delta | Time travel restore, EXPLAIN, OPTIMIZE |
-# MAGIC
-# MAGIC **Optional follow-ups (post-demo):** incremental MERGE into gold, SCD2 on attractions, Delta CHECK constraints, retry around failed loads.

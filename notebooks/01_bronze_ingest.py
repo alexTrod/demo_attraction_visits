@@ -1,12 +1,10 @@
 # Databricks notebook source
+# /// script
+# [tool.databricks.environment]
+# environment_version = "5"
+# ///
 # MAGIC %md
-# MAGIC # 01 — Bronze Ingest
-# MAGIC
-# MAGIC Land the raw tourism CSVs into Delta and poke at the messiness before we clean anything.
-# MAGIC
-# MAGIC **Expect:** ~10 attractions, ~78k visit rows (includes dupes), ~60k reviews.
-# MAGIC
-# MAGIC Upload the three CSVs to DBFS (or a UC volume) and set `raw_path` below to match.
+# MAGIC # 01. Bronze - Ingest
 
 # COMMAND ----------
 
@@ -15,38 +13,41 @@
 
 # COMMAND ----------
 
+# MAGIC %sql
+# MAGIC USE CATALOG DEV
+# MAGIC SELECT current_catalog()
+
+# COMMAND ----------
+
 from pyspark.sql import functions as F
 
-# Community / workspace: drop CSVs under this folder (FileStore works fine)
-raw_path = "/FileStore/tourism/raw"
-catalog_db = "tourism_demo"
+path = "file:/Workspace/Users/alexandra.feldman@rockfeather.com/demo_attraction_visits/data"
+schema = "tourism_demo"
 
-spark.sql(f"CREATE DATABASE IF NOT EXISTS {catalog_db}")
-spark.sql(f"USE {catalog_db}")
+spark.sql(f"CREATE SCHEMA IF NOT EXISTS {schema}")
+spark.sql(f"USE {schema}")
 
-print(f"raw_path={raw_path}")
-print(f"database={catalog_db}")
+print(f"path={path}")
+print(f"database={schema}")
 
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## Ingest — CSV → Delta bronze
-# MAGIC
-# MAGIC Read everything as strings first. Schema enforcement comes in silver; bronze should look like the source files.
+# MAGIC ## Ingest : CSV → Delta bronze
 
 # COMMAND ----------
 
 attractions_raw = (
     spark.read.option("header", True)
     .option("inferSchema", False)
-    .csv(f"{raw_path}/attractions.csv")
+    .csv(f"{path}/attractions.csv")
     .withColumn("ingested_at", F.current_timestamp())
 )
 
 visits_raw = (
     spark.read.option("header", True)
     .option("inferSchema", False)
-    .csv(f"{raw_path}/visits.csv")
+    .csv(f"{path}/visits.csv")
     .withColumn("ingested_at", F.current_timestamp())
     .withColumn("source_row_id", F.monotonically_increasing_id())
 )
@@ -54,7 +55,7 @@ visits_raw = (
 reviews_raw = (
     spark.read.option("header", True)
     .option("inferSchema", False)
-    .csv(f"{raw_path}/reviews.csv")
+    .csv(f"{path}/reviews.csv")
     .withColumn("ingested_at", F.current_timestamp())
 )
 
@@ -74,8 +75,12 @@ print("Bronze tables written: bronze_attractions, bronze_visits, bronze_reviews"
 
 # COMMAND ----------
 
+display(reviews_raw)
+
+# COMMAND ----------
+
 # MAGIC %md
-# MAGIC ## Profiling — row counts & nulls
+# MAGIC ## Profiling : row counts & nulls
 
 # COMMAND ----------
 
@@ -89,13 +94,13 @@ print("Bronze tables written: bronze_attractions, bronze_visits, bronze_reviews"
 # COMMAND ----------
 
 # MAGIC %sql
-# MAGIC -- Attractions look clean (reference data)
+# MAGIC -- attractions look clean (reference data)
 # MAGIC SELECT * FROM bronze_attractions ORDER BY attraction_id;
 
 # COMMAND ----------
 
 # MAGIC %sql
-# MAGIC -- Null / blank rates on visits
+# MAGIC -- null / blank rates on visits
 # MAGIC SELECT
 # MAGIC   COUNT(*) AS total_rows,
 # MAGIC   SUM(CASE WHEN visit_id IS NULL OR visit_id = '' THEN 1 ELSE 0 END) AS null_visit_id,
@@ -115,7 +120,7 @@ print("Bronze tables written: bronze_attractions, bronze_visits, bronze_reviews"
 # COMMAND ----------
 
 # MAGIC %sql
-# MAGIC -- Review text sparsity
+# MAGIC -- review sparsity
 # MAGIC SELECT
 # MAGIC   COUNT(*) AS total_reviews,
 # MAGIC   SUM(CASE WHEN review_text IS NULL OR review_text = '' THEN 1 ELSE 0 END) AS missing_text,
@@ -129,13 +134,12 @@ print("Bronze tables written: bronze_attractions, bronze_visits, bronze_reviews"
 
 # MAGIC %md
 # MAGIC ## Data quality issues
-# MAGIC
-# MAGIC Same patterns you'll see in production extracts: duplicate keys, inconsistent enums, mixed date formats.
+# MAGIC eg.: duplicate keys, inconsistent enums, mixed date formats
 
 # COMMAND ----------
 
 # MAGIC %sql
-# MAGIC -- Duplicate visit_ids (same key, multiple rows)
+# MAGIC -- duplicate visit_ids (same key, multiple rows)
 # MAGIC SELECT
 # MAGIC   COUNT(*) AS total_rows,
 # MAGIC   COUNT(DISTINCT visit_id) AS distinct_visit_ids,
@@ -145,7 +149,7 @@ print("Bronze tables written: bronze_attractions, bronze_visits, bronze_reviews"
 # COMMAND ----------
 
 # MAGIC %sql
-# MAGIC -- Sample duplicated keys
+# MAGIC --sample duplicated keys
 # MAGIC SELECT visit_id, COUNT(*) AS cnt
 # MAGIC FROM bronze_visits
 # MAGIC GROUP BY visit_id
@@ -165,7 +169,7 @@ print("Bronze tables written: bronze_attractions, bronze_visits, bronze_reviews"
 # COMMAND ----------
 
 # MAGIC %sql
-# MAGIC -- Date formats: most ISO, a handful of DD/MM/YYYY
+# MAGIC -- Date formats
 # MAGIC SELECT
 # MAGIC   CASE
 # MAGIC     WHEN visit_date RLIKE '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' THEN 'ISO_YYYY-MM-DD'
@@ -180,7 +184,7 @@ print("Bronze tables written: bronze_attractions, bronze_visits, bronze_reviews"
 # COMMAND ----------
 
 # MAGIC %sql
-# MAGIC -- Duration outliers: sub-5 min or over 10 hours
+# MAGIC -- duration outliers: sub-5 min or over 10 hours
 # MAGIC SELECT
 # MAGIC   SUM(CASE WHEN CAST(duration_minutes AS INT) < 5 THEN 1 ELSE 0 END) AS too_short,
 # MAGIC   SUM(CASE WHEN CAST(duration_minutes AS INT) > 600 THEN 1 ELSE 0 END) AS too_long,
@@ -193,7 +197,7 @@ print("Bronze tables written: bronze_attractions, bronze_visits, bronze_reviews"
 # COMMAND ----------
 
 # MAGIC %sql
-# MAGIC -- Peek at messy visit rows
+# MAGIC -- look for messy visit rows
 # MAGIC SELECT *
 # MAGIC FROM bronze_visits
 # MAGIC WHERE visitor_type RLIKE '(?i)lokaal|groep|intl'
@@ -201,60 +205,3 @@ print("Bronze tables written: bronze_attractions, bronze_visits, bronze_reviews"
 # MAGIC    OR ticket_price_eur IS NULL
 # MAGIC    OR ticket_price_eur = ''
 # MAGIC LIMIT 20;
-
-# COMMAND ----------
-
-# MAGIC %md
-# MAGIC ## Teaser — raw vs a quick cleanup
-# MAGIC
-# MAGIC Not the real silver pass — just enough to show why standardization matters.
-
-# COMMAND ----------
-
-# MAGIC %sql
-# MAGIC CREATE OR REPLACE TEMP VIEW visits_quick_clean AS
-# MAGIC SELECT
-# MAGIC   visit_id,
-# MAGIC   attraction_id,
-# MAGIC   COALESCE(
-# MAGIC     TO_DATE(visit_date, 'yyyy-MM-dd'),
-# MAGIC     TO_DATE(visit_date, 'dd/MM/yyyy')
-# MAGIC   ) AS visit_date,
-# MAGIC   LOWER(TRIM(visitor_type)) AS visitor_type_raw_norm,
-# MAGIC   CAST(duration_minutes AS INT) AS duration_minutes,
-# MAGIC   CAST(ticket_price_eur AS DECIMAL(10, 2)) AS ticket_price_eur,
-# MAGIC   NULLIF(weather_condition, '') AS weather_condition
-# MAGIC FROM bronze_visits;
-
-# COMMAND ----------
-
-# MAGIC %sql
-# MAGIC -- Still messy after a light touch: typos remain, dupes remain
-# MAGIC SELECT visitor_type_raw_norm, COUNT(*) AS cnt
-# MAGIC FROM visits_quick_clean
-# MAGIC GROUP BY 1
-# MAGIC ORDER BY cnt DESC;
-
-# COMMAND ----------
-
-# MAGIC %sql
-# MAGIC SELECT
-# MAGIC   'bronze' AS stage,
-# MAGIC   COUNT(*) AS rows,
-# MAGIC   COUNT(DISTINCT visit_id) AS distinct_ids
-# MAGIC FROM bronze_visits
-# MAGIC UNION ALL
-# MAGIC SELECT
-# MAGIC   'after_date_cast_only',
-# MAGIC   COUNT(*),
-# MAGIC   COUNT(DISTINCT visit_id)
-# MAGIC FROM visits_quick_clean;
-
-# COMMAND ----------
-
-# MAGIC %md
-# MAGIC ## Takeaways
-# MAGIC
-# MAGIC - Bronze = faithful copy of source + a load timestamp. Don't "fix" here.
-# MAGIC - Dupes, enum drift, mixed dates, and nulls are all visible with plain SQL.
-# MAGIC - Next notebook: silver — dedupe, normalize `visitor_type`, cast types, drop duration outliers.

@@ -1,18 +1,23 @@
 # Databricks notebook source
 # MAGIC %md
-# MAGIC # 05 — Ops: Incremental Loads, Gates & Jobs
+# MAGIC # 05: Ops
 # MAGIC
-# MAGIC Production patterns on top of the medallion tables:
-# MAGIC parameters → run audit → incremental MERGE → SCD2 → constraints → DQ gate → retry.
-# MAGIC
-# MAGIC **Depends on:** notebooks 01–04 already run (`tourism_demo` silver/gold present).
+# MAGIC Production patterns
 
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## Setup — job parameters
+# MAGIC ## Setup: job parameters
+
+# COMMAND ----------
+
+# MAGIC %sql
+# MAGIC USE CATALOG DEV;
+# MAGIC SELECT current_catalog()
+# MAGIC catalog_db = "tourism_demo"
+# MAGIC spark.sql(f"USE {catalog_db}")
 # MAGIC
-# MAGIC Widgets mirror what a Databricks Job would pass (`{{job.run_id}}`, task params).
+# MAGIC print(f"env={env} run_id={run_id} process_date={process_date} fail_on_dq={fail_on_dq}")
 
 # COMMAND ----------
 
@@ -52,9 +57,7 @@ print(f"env={env} run_id={run_id} process_date={process_date} fail_on_dq={fail_o
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## Run audit table
-# MAGIC
-# MAGIC Every pipeline run gets a row. Jobs, on-call, and "did last night finish?" all query this.
+# MAGIC ## Audit table
 
 # COMMAND ----------
 
@@ -148,79 +151,6 @@ def emit_alert(severity: str, check_name: str, detail: str):
 
 log_run("pipeline", "RUNNING", attempt=1)
 print(f"Logged start for run_id={run_id}")
-
-# COMMAND ----------
-
-# MAGIC %md
-# MAGIC ## Incremental batch — late / next-day visits
-# MAGIC
-# MAGIC Simulate an overnight extract for `process_date`. In prod this would be a landing-zone file; here we synthesize from attraction capacity so the demo stays self-contained.
-
-# COMMAND ----------
-
-stage_started = datetime.now(timezone.utc).replace(tzinfo=None)
-
-attrs = spark.table("silver_attractions").collect()
-batch_rows = []
-vid = 900000
-visitor_cycle = ["local", "international", "group"]
-for i, a in enumerate(attrs):
-    # ~40–80 visits per attraction for the new day
-    n = 40 + (i * 4)
-    for j in range(n):
-        vid += 1
-        vt = visitor_cycle[j % 3]
-        price = None if j % 33 == 0 else round(12.0 + (i * 3.5) + (j % 5), 2)
-        batch_rows.append(
-            (
-                f"V{vid:06d}",
-                a["attraction_id"],
-                process_date,
-                vt,
-                60 + (j % 120),
-                price,
-                ["sunny", "cloudy", "rainy", None][j % 4],
-            )
-        )
-
-batch_schema = StructType(
-    [
-        StructField("visit_id", StringType()),
-        StructField("attraction_id", StringType()),
-        StructField("visit_date", StringType()),
-        StructField("visitor_type", StringType()),
-        StructField("duration_minutes", IntegerType()),
-        StructField("ticket_price_eur", DecimalType(10, 2)),
-        StructField("weather_condition", StringType()),
-    ]
-)
-
-incremental_visits = (
-    spark.createDataFrame(batch_rows, batch_schema)
-    .withColumn("visit_date", F.to_date("visit_date"))
-    .withColumn("ingested_at", F.current_timestamp())
-)
-
-incremental_visits.createOrReplaceTempView("stg_visits_incremental")
-rows_in = incremental_visits.count()
-print(f"Incremental batch rows: {rows_in}")
-
-# COMMAND ----------
-
-# MAGIC %sql
-# MAGIC -- Land incremental into a dated bronze landing table (append-only)
-# MAGIC CREATE TABLE IF NOT EXISTS bronze_visits_incremental (
-# MAGIC   visit_id STRING,
-# MAGIC   attraction_id STRING,
-# MAGIC   visit_date DATE,
-# MAGIC   visitor_type STRING,
-# MAGIC   duration_minutes INT,
-# MAGIC   ticket_price_eur DECIMAL(10,2),
-# MAGIC   weather_condition STRING,
-# MAGIC   ingested_at TIMESTAMP,
-# MAGIC   process_date DATE,
-# MAGIC   run_id STRING
-# MAGIC ) USING DELTA;
 
 # COMMAND ----------
 

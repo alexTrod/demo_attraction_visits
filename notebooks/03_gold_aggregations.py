@@ -1,8 +1,12 @@
 # Databricks notebook source
+# /// script
+# [tool.databricks.environment]
+# environment_version = "5"
+# ///
 # MAGIC %md
-# MAGIC # 03 — Gold Aggregations
+# MAGIC # 03. Gold - Aggregations
 # MAGIC
-# MAGIC Business-ready metrics on top of silver. These are the tables a dashboard or analyst would query.
+# MAGIC business-ready metrics on top of silver
 
 # COMMAND ----------
 
@@ -11,13 +15,22 @@
 
 # COMMAND ----------
 
-catalog_db = "tourism_demo"
-spark.sql(f"USE {catalog_db}")
+# MAGIC %sql
+# MAGIC USE CATALOG DEV;
+# MAGIC SELECT current_catalog()
+
+# COMMAND ----------
+
+from delta.tables import DeltaTable
+from pyspark.sql import functions as F
+
+schema = "tourism_demo"
+spark.sql(f"USE SCHEMA {schema}")
 
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## Daily grain — visits by attraction / date / visitor_type
+# MAGIC ## Daily grain: visits by attraction / date / visitor_type
 
 # COMMAND ----------
 
@@ -35,7 +48,7 @@ spark.sql(f"USE {catalog_db}")
 # MAGIC   ROUND(SUM(COALESCE(v.ticket_price_eur, 0)), 2) AS revenue_eur,
 # MAGIC   ROUND(AVG(v.duration_minutes), 1) AS avg_duration_minutes,
 # MAGIC   ROUND(AVG(v.ticket_price_eur), 2) AS avg_ticket_price_eur,
-# MAGIC   -- occupancy vs stated daily capacity (soft metric; capacity is a ceiling, not a schedule)
+# MAGIC   -- occupancy vs stated daily capacity
 # MAGIC   ROUND(100.0 * COUNT(*) / a.capacity, 2) AS occupancy_pct
 # MAGIC FROM silver_visits v
 # MAGIC INNER JOIN silver_attractions a ON v.attraction_id = a.attraction_id
@@ -59,7 +72,7 @@ spark.sql(f"USE {catalog_db}")
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## Attraction scorecard — revenue, volume, ratings
+# MAGIC ## Looking into attractions: revenue, volume, ratings
 
 # COMMAND ----------
 
@@ -117,7 +130,7 @@ spark.sql(f"USE {catalog_db}")
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## Seasonality — month-over-month
+# MAGIC ## Seasonality: month-over-month
 
 # COMMAND ----------
 
