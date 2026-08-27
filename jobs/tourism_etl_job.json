@@ -52,20 +52,18 @@
     },
     {
       "task_key": "ops_pipeline",
-      "description": "Run audit, retry, ops dashboard",
+      "description": "Run audit + ops dashboard",
       "depends_on": [{ "task_key": "quality_checks" }],
       "notebook_task": {
         "notebook_path": "/Shared/tourism_demo/05_ops_pipeline",
         "base_parameters": {
           "env": "prod",
-          "run_id": "{{job.run_id}}",
-          "max_attempts": "3"
+          "run_id": "{{job.run_id}}"
         },
         "source": "WORKSPACE"
       },
       "timeout_seconds": 900,
-      "max_retries": 2,
-      "min_retry_interval_millis": 60000
+      "max_retries": 1
     }
   ],
   "queue": {
